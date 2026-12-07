@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Admin Dashboard – Beams Hairline</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="admin.css">
+    <link rel="icon" type="image/png" href="favicon.png">
+</head>
+
+<body>
+    <!-- ============ Login gate ============ -->
+    <section class="gate" id="gate" hidden>
+        <form class="gate-card" id="gateForm" novalidate>
+            <img src="images/beams logo.png" alt="Beams Hairline" class="gate-logo">
+            <h1>Admin sign in</h1>
+            <p class="gate-sub">Use the admin email and password for Beams Hairline.</p>
+            <label>Email
+                <input type="email" name="email" autocomplete="username" required>
+            </label>
+            <label>Password
+                <input type="password" name="password" autocomplete="current-password" required>
+            </label>
+            <p class="form-error" id="gateError" role="alert" hidden></p>
+            <button class="btn primary" type="submit">Sign in</button>
+            <a class="gate-back" href="/">Back to the store</a>
+        </form>
+    </section>
+
+    <!-- ============ Dashboard ============ -->
+    <div class="app" id="app" hidden>
+        <header class="topbar">
+            <a class="brand" href="/admin.html">
+                <img src="images/beams logo.png" alt="">
+                <span>Beams Admin</span>
+            </a>
+            <div class="topbar-right">
+                <span class="who" id="who"></span>
+                <a class="btn ghost small" href="/" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square"></i> <span class="hide-sm">View site</span></a>
+                <button class="btn ghost small" id="logoutBtn" type="button"><i class="fa-solid fa-right-from-bracket"></i> <span class="hide-sm">Log out</span></button>
+            </div>
+        </header>
+
+        <nav class="side" aria-label="Dashboard sections">
+            <button type="button" class="side-link" data-tab="overview"><i class="fa-solid fa-chart-pie"></i><span>Overview</span></button>
+            <button type="button" class="side-link" data-tab="orders"><i class="fa-solid fa-bag-shopping"></i><span>Orders</span><b class="side-badge" id="pendingBadge" hidden>0</b></button>
+            <button type="button" class="side-link" data-tab="products"><i class="fa-solid fa-gem"></i><span>Products</span></button>
+            <button type="button" class="side-link" data-tab="customers"><i class="fa-solid fa-users"></i><span>Customers</span></button>
+        </nav>
+
+        <main class="content" id="content">
+            <!-- Overview -->
+            <section id="tab-overview" class="panel" hidden>
+                <div class="panel-head"><h1>Overview</h1></div>
+                <div class="stats" id="statGrid"></div>
+                <h2 class="sub-head">Latest orders</h2>
+                <div id="recentOrders"></div>
+            </section>
+
+            <!-- Orders -->
+            <section id="tab-orders" class="panel" hidden>
+                <div class="panel-head">
+                    <h1>Orders</h1>
+                    <button class="btn ghost small" type="button" id="refreshOrders"><i class="fa-solid fa-rotate"></i> Refresh</button>
+                </div>
+                <div class="toolbar">
+                    <label class="search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                        <input type="search" id="orderSearch" placeholder="Search order, name or phone" aria-label="Search orders">
+                    </label>
+                    <select id="orderFilter" aria-label="Filter by status">
+                        <option value="all">All statuses</option>
+                        <option value="pending">Pending</option>
+                        <option value="confirmed">Confirmed</option>
+                        <option value="paid">Paid</option>
+                        <option value="shipped">Shipped</option>
+                        <option value="delivered">Delivered</option>
+                        <option value="cancelled">Cancelled</option>
+                    </select>
+                </div>
+                <div id="ordersTable"></div>
+            </section>
+
+            <!-- Products -->
+            <section id="tab-products" class="panel" hidden>
+                <div class="panel-head">
+                    <h1>Products</h1>
+                    <button class="btn primary small" type="button" id="addProduct"><i class="fa-solid fa-plus"></i> Add product</button>
+                </div>
+                <div id="productsTable"></div>
+            </section>
+
+            <!-- Customers -->
+            <section id="tab-customers" class="panel" hidden>
+                <div class="panel-head"><h1>Customers</h1></div>
+                <div id="customersTable"></div>
+            </section>
+        </main>
+    </div>
+
+    <!-- ============ Order details ============ -->
+    <div class="modal" id="orderModal" role="dialog" aria-modal="true" aria-labelledby="orderModalTitle" hidden>
+        <div class="modal-card wide" id="orderModalBody"></div>
+    </div>
+
+    <!-- ============ Product form ============ -->
+    <div class="modal" id="productModal" role="dialog" aria-modal="true" aria-labelledby="productModalTitle" hidden>
+        <form class="modal-card wide form" id="productForm" novalidate>
+            <button class="modal-x" type="button" data-close aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+            <h2 id="productModalTitle">Add product</h2>
+
+            <div class="form-grid">
+                <label class="span2">Name
+                    <input type="text" name="name" maxlength="80" required data-autofocus>
+                </label>
+                <label class="span2">Description
+                    <textarea name="description" rows="3" maxlength="400"></textarea>
+                </label>
+                <label>Starting price (₦)
+                    <input type="number" name="price" min="1" step="1" inputmode="numeric" required>
+                </label>
+                <label>Where it shows
+                    <select name="section">
+                        <option value="shop">Shop collection</option>
+                        <option value="arrivals">New arrivals (top section)</option>
+                    </select>
+                </label>
+                <label><span>Badge text <small>(optional)</small></span>
+                    <input type="text" name="tag" maxlength="24" placeholder="Hot Seller">
+                </label>
+                <label>Badge colour
+                    <select name="tagStyle">
+                        <option value="red">Red</option>
+                        <option value="gold">Gold</option>
+                    </select>
+                </label>
+
+                <div class="span2 image-field">
+                    <span class="label-text">Photo</span>
+                    <div class="image-row">
+                        <img id="imgPreview" alt="Product photo preview" class="img-preview">
+                        <div class="image-controls">
+                            <label class="btn ghost small file-btn">
+                                <i class="fa-solid fa-upload"></i> Upload photo
+                                <input type="file" id="imgFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+                            </label>
+                            <label class="path-label">or use an existing image path
+                                <input type="text" name="image" placeholder="images/1.jpeg" maxlength="200">
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="span2 checks">
+                    <label class="check"><input type="checkbox" name="visible" checked> Show on website</label>
+                    <label class="check"><input type="checkbox" name="inStock" checked> In stock</label>
+                    <label class="check"><input type="checkbox" name="featured"> Highlight with gold border</label>
+                </div>
+            </div>
+
+            <p class="form-error" id="productError" role="alert" hidden></p>
+            <div class="modal-actions">
+                <button class="btn ghost" type="button" data-close>Cancel</button>
+                <button class="btn primary" type="submit" id="productSave">Save product</button>
+            </div>
+        </form>
+    </div>
+
+    <script src="js/common.js"></script>
+    <script src="js/admin.js"></script>
+</body>
+
+</html>
