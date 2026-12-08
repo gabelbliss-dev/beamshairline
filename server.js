@@ -1,9 +1,8 @@
 'use strict';
 /* ==========================================================================
    BEAMS HAIRLINE - SERVER
-   Zero-dependency Node.js server (needs Node 18 or newer).
-   Serves the website from /public and exposes a JSON API for login,
-   products, orders and the admin dashboard. Data lives in data/db.json.
+   Node.js server for local development and Vercel Functions.
+   Local data lives in data/db.json; Vercel data lives in PostgreSQL.
    ========================================================================== */
 
 const http = require('node:http');
@@ -32,15 +31,30 @@ function loadEnvFile(file) {
   }
 }
 
-/* ---------- Tiny JSON database ---------- */
-fs.mkdirSync(DATA_DIR, { recursive: true });
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+/* ---------- Storage: local JSON or persistent PostgreSQL ---------- */
+const DATABASE_URL = process.env.POSTGRES_URL || process.env.DATABASE_URL || process.env.POSTGRES_PRISMA_URL;
+const USE_POSTGRES = Boolean(DATABASE_URL);
+if (process.env.VERCEL && !USE_POSTGRES) {
+  throw new Error('PostgreSQL is not configured. Add POSTGRES_URL or DATABASE_URL to the Vercel project environment variables.');
+}
+const EMPTY_DB = () => ({ users: [], sessions: [], products: [], orders: [], orderCounter: 1000 });
+let db;
+let pgPool;
+let remoteDirty = false;
+let requestQueue = Promise.resolve();
 
-let db = fs.existsSync(DB_FILE)
-  ? JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
-  : { users: [], sessions: [], products: [], orders: [], orderCounter: 1000 };
+if (USE_POSTGRES) {
+  const { Pool } = require('pg');
+  pgPool = new Pool({ connectionString: DATABASE_URL, ssl: process.env.POSTGRES_SSL === 'disable' ? false : { rejectUnauthorized: false }, max: 3 });
+  db = EMPTY_DB();
+} else {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  db = fs.existsSync(DB_FILE) ? JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) : EMPTY_DB();
+}
 
 function save() {
+  if (USE_POSTGRES) { remoteDirty = true; return; }
   const tmp = DB_FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
   fs.renameSync(tmp, DB_FILE); // atomic swap so a crash can't corrupt the file
@@ -116,7 +130,7 @@ function rateLimit(key, limit, windowMs) {
   list.push(t);
   hits.set(key, list);
 }
-setInterval(() => { const t = Date.now(); for (const [k, v] of hits) if (!v.some((x) => t - x < 3600e3)) hits.delete(k); }, 600e3).unref();
+if (!USE_POSTGRES) setInterval(() => { const t = Date.now(); for (const [k, v] of hits) if (!v.some((x) => t - x < 3600e3)) hits.delete(k); }, 600e3).unref();
 
 function parseCookies(req) {
   const out = {};
@@ -128,7 +142,7 @@ function parseCookies(req) {
 }
 
 function isSecure(req) {
-  return Boolean(req.socket.encrypted) || req.headers['x-forwarded-proto'] === 'https';
+  return Boolean(req.socket?.encrypted) || req.headers['x-forwarded-proto'] === 'https' || process.env.VERCEL === '1';
 }
 
 function setSessionCookie(req, res, token, maxAgeSec) {
@@ -171,6 +185,12 @@ const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ')
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_RE = /^\+?[0-9]{7,15}$/;
 const IMAGE_RE = /^(images|uploads)\/[\w\-. ()]+\.(png|jpe?g|webp|gif|avif)$/i;
+const isPublicBlobUrl = (value) => {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && /^[a-z0-9-]+\.public\.blob\.vercel-storage\.com$/i.test(url.hostname) && !url.username && !url.password && !url.pathname.includes('..');
+  } catch { return false; }
+};
 
 function cleanPhone(v) {
   const p = String(v ?? '').replace(/[\s()-]/g, '');
@@ -184,7 +204,7 @@ function cleanProduct(body, existing) {
   const price = Math.round(Number(body.price));
   if (!Number.isFinite(price) || price < 1 || price > 100000000) throw new HttpError(400, 'Enter a valid price in naira.');
   const image = clean(body.image, 200);
-  if (!IMAGE_RE.test(image) || image.includes('..')) throw new HttpError(400, 'Choose an image (upload one or use a path like images/1.jpeg).');
+  if ((!IMAGE_RE.test(image) || image.includes('..')) && !isPublicBlobUrl(image)) throw new HttpError(400, 'Choose an image (upload one or use a path like images/1.jpeg).');
   return {
     id: existing?.id || crypto.randomUUID(),
     name,
@@ -431,7 +451,7 @@ route('DELETE', '/api/admin/products/([\\w-]+)', async (req, res, [id]) => {
 
 route('POST', '/api/admin/upload', async (req, res) => {
   requireAdmin(req);
-  const b = await readJson(req, 7 * 1024 * 1024);
+  const b = await readJson(req, 4 * 1024 * 1024);
   const m = String(b.data || '').match(/^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=]+)$/i);
   if (!m) throw new HttpError(400, 'Upload a PNG, JPG, WEBP or GIF image.');
   const buf = Buffer.from(m[1], 'base64');
@@ -443,6 +463,13 @@ route('POST', '/api/admin/upload', async (req, res) => {
   else if (buf.slice(0, 4).toString() === 'GIF8') ext = 'gif';
   if (!ext) throw new HttpError(400, 'That file is not a supported image. Use PNG, JPG, WEBP or GIF.');
   const file = crypto.randomBytes(12).toString('hex') + '.' + ext;
+  if (USE_POSTGRES) {
+    if (!process.env.BLOB_READ_WRITE_TOKEN) throw new HttpError(503, 'Vercel Blob is not connected to this deployment yet.');
+    const { put } = require('@vercel/blob');
+    const contentType = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' }[ext];
+    const blob = await put('products/' + file, buf, { access: 'public', addRandomSuffix: false, contentType });
+    return send(res, 201, { path: blob.url });
+  }
   fs.writeFileSync(path.join(UPLOAD_DIR, file), buf);
   send(res, 201, { path: 'uploads/' + file });
 });
@@ -498,7 +525,7 @@ const CSP = [
   "script-src 'self'",
   "style-src 'self' https://fonts.googleapis.com https://cdnjs.cloudflare.com",
   "font-src https://fonts.gstatic.com https://cdnjs.cloudflare.com",
-  "img-src 'self' data:",
+  "img-src 'self' data: https://*.public.blob.vercel-storage.com",
   "connect-src 'self'",
   "frame-ancestors 'none'",
   "base-uri 'self'",
@@ -519,12 +546,16 @@ const server = http.createServer(async (req, res) => {
         try { originHost = new URL(req.headers.origin).host; } catch { /* ignore */ }
         if (originHost !== req.headers.host) throw new HttpError(403, 'Cross-site request blocked.');
       }
-      for (const r of routes) {
-        if (r.method !== req.method) continue;
-        const m = url.pathname.match(r.re);
-        if (m) return await r.handler(req, res, m.slice(1));
-      }
-      throw new HttpError(404, 'Not found.');
+      const runRoutes = async () => {
+        for (const r of routes) {
+          if (r.method !== req.method) continue;
+          const m = url.pathname.match(r.re);
+          if (m) return await r.handler(req, res, m.slice(1));
+        }
+        throw new HttpError(404, 'Not found.');
+      };
+      if (USE_POSTGRES) return await withPostgresState(req, res, runRoutes);
+      return await runRoutes();
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method not allowed.');
     serveStatic(req, res, url.pathname);
@@ -536,14 +567,55 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// Remove expired sessions once an hour
-setInterval(() => {
-  const before = db.sessions.length;
-  db.sessions = db.sessions.filter((s) => s.expires > Date.now());
-  if (db.sessions.length !== before) save();
-}, 3600e3).unref();
+async function withPostgresState(req, res, action) {
+  let release;
+  const previous = requestQueue;
+  requestQueue = new Promise((resolve) => { release = resolve; });
+  await previous;
+  let client;
+  const originalEnd = res.end.bind(res);
+  const originalWriteHead = res.writeHead.bind(res);
+  let endArgs;
+  let writeHeadArgs;
+  res.end = (...args) => { endArgs = args; return res; };
+  res.writeHead = (...args) => { writeHeadArgs = args; return res; };
+  try {
+    client = await pgPool.connect();
+    await client.query('BEGIN');
+    await client.query('CREATE TABLE IF NOT EXISTS beams_app_state (id integer PRIMARY KEY CHECK (id = 1), state jsonb NOT NULL)');
+    await client.query('INSERT INTO beams_app_state (id, state) VALUES (1, $1::jsonb) ON CONFLICT (id) DO NOTHING', [JSON.stringify(EMPTY_DB())]);
+    const result = await client.query('SELECT state FROM beams_app_state WHERE id = 1 FOR UPDATE');
+    db = typeof result.rows[0].state === 'string' ? JSON.parse(result.rows[0].state) : result.rows[0].state;
+    remoteDirty = false;
+    const beforeSeed = JSON.stringify(db);
+    db.sessions = db.sessions.filter((session) => session.expires > Date.now());
+    seedProducts();
+    await seedAdmin();
+    if (beforeSeed !== JSON.stringify(db)) remoteDirty = true;
+    await action();
+    if (remoteDirty) await client.query('UPDATE beams_app_state SET state = $1::jsonb WHERE id = 1', [JSON.stringify(db)]);
+    await client.query('COMMIT');
+    client.release();
+    if (writeHeadArgs) originalWriteHead(...writeHeadArgs);
+    if (endArgs) originalEnd(...endArgs);
+  } catch (err) {
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch { /* connection may already be closed */ }
+      client.release();
+    }
+    endArgs = null;
+    writeHeadArgs = null;
+    throw err;
+  } finally {
+    res.end = originalEnd;
+    res.writeHead = originalWriteHead;
+    release();
+  }
+}
 
-seedProducts();
-seedAdmin().then(() => {
-  server.listen(PORT, () => console.log(`Beams Hairline is running at http://localhost:${PORT}`));
-});
+if (require.main === module) {
+  seedProducts();
+  seedAdmin().then(() => server.listen(PORT, () => console.log(`Beams Hairline is running at http://localhost:${PORT}`)));
+}
+
+module.exports = (req, res) => server.emit('request', req, res);

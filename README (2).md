@@ -1,7 +1,7 @@
 # Beams Hairline – dynamic website
 
 Your original design, now with customer accounts, a cart and ordering, and an admin dashboard.
-There is nothing to install: it uses only what comes with Node.js.
+Local development uses Node.js; Vercel deployments use PostgreSQL for persistent accounts, products and orders.
 
 ## 1. Run it on your computer
 
@@ -37,7 +37,15 @@ If you leave `ADMIN_PASSWORD` empty, a random password is printed in the termina
 Prices on the site are "From" prices, so the cart shows an *estimated* total. Customers are told you will confirm the final price
 (length, colour, delivery) before they pay. Mark an order **Paid** only after the money arrives.
 
-## 3. Putting it online
+## 3. Deploying to Vercel
+
+The repository includes a Vercel Function for the API, serves the storefront from `public/`, and uses PostgreSQL when one of these environment variables is available: `POSTGRES_URL`, `DATABASE_URL`, or `POSTGRES_PRISMA_URL`.
+
+Connect a PostgreSQL database in the Vercel project settings and make sure its connection string is available to Production and Preview deployments. Set `ADMIN_EMAIL` and a strong `ADMIN_PASSWORD` in Vercel's Environment Variables before deploying. The database table and starter products are created automatically on the first API request.
+
+Product image uploads from the admin page use the connected public Vercel Blob store. Vercel provides `BLOB_READ_WRITE_TOKEN` when the store is connected to the project.
+
+## 4. Other hosting
 
 Because the site now has a server, it needs hosting that runs Node.js. Plain "upload HTML files" hosting will not work.
 
@@ -48,13 +56,11 @@ Because the site now has a server, it needs hosting that runs Node.js. Plain "up
   Hosts with a temporary disk will erase them on every restart.
 - Always use **HTTPS** (every host above provides it free). Login cookies are marked secure automatically when HTTPS is used.
 
-## 4. Backups
+## 5. Backups
 
-Copy these two things regularly (weekly is a good habit):
-- `data/db.json` (accounts, products, orders)
-- `public/uploads/` (photos you uploaded in the dashboard)
+For local development, back up `data/db.json` and `public/uploads/` regularly. On Vercel, back up the connected PostgreSQL database and Vercel Blob store.
 
-## 5. Folder guide
+## 6. Folder guide
 
 ```
 server.js            the server (login, products, orders, admin)
@@ -71,14 +77,14 @@ public/
   uploads/           photos uploaded from the dashboard
 ```
 
-## 6. Not included yet (good next steps)
+## 7. Not included yet (good next steps)
 
 - **Online card payment** (for example Paystack or Flutterwave). Right now payment is agreed with the customer after they order.
 - **"Forgot password" emails.** For now, a customer who forgets their password needs a new account (or you can ask a developer to add email reset).
 - **Email or SMS order alerts.** The dashboard shows new orders while it is open, but does not email you.
-- For a very busy shop (many orders every day), move from `data/db.json` to a database such as PostgreSQL.
+- For a very busy shop (many orders every day), consider moving the PostgreSQL JSON state into normalized tables.
 
-## 7. Security notes
+## 8. Security notes
 
 - Passwords are stored hashed (scrypt), never in plain text.
 - Login sessions use HttpOnly cookies, repeated wrong passwords are blocked for a while, and cross-site requests are refused.

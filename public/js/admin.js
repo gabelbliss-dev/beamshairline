@@ -272,7 +272,9 @@
           const ctx = c.getContext('2d');
           ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
           ctx.drawImage(img, 0, 0, c.width, c.height);
-          resolve(c.toDataURL('image/jpeg', 0.86));
+          const data = c.toDataURL('image/jpeg', 0.78);
+          if (data.length > 3.7 * 1024 * 1024) return reject(new Error('This photo is too large to upload. Choose a smaller photo.'));
+          resolve(data);
         };
         img.src = reader.result;
       };

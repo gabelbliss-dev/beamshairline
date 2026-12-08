@@ -6,6 +6,10 @@
   "scripts": {
     "start": "node server.js"
   },
+  "dependencies": {
+    "@vercel/blob": "^2.9.0",
+    "pg": "^8.16.3"
+  },
   "engines": {
     "node": ">=18"
   },

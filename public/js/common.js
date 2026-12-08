@@ -46,7 +46,7 @@
   }
 
   /* Image URLs: paths are stored like "images/10 bone.jpg", so encode spaces. */
-  const imgUrl = (p) => '/' + String(p).split('/').map(encodeURIComponent).join('/');
+  const imgUrl = (p) => /^https:\/\//i.test(String(p)) ? String(p) : '/' + String(p).split('/').map(encodeURIComponent).join('/');
 
   const PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><rect width="400" height="400" fill="#f3e7e7"/>' +
