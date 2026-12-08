@@ -108,6 +108,21 @@ function send(res, status, body, headers = {}) {
 }
 
 function readJson(req, limit = 64 * 1024) {
+  // Vercel exposes JSON request bodies as `req.body`; local Node requests use the stream below.
+  // Reading the Vercel getter also handles bodies that were buffered before the route runs.
+  let parsedBody;
+  try { parsedBody = req.body; }
+  catch { throw new HttpError(400, 'Invalid JSON.'); }
+  if (parsedBody !== undefined && parsedBody !== null) {
+    const raw = Buffer.isBuffer(parsedBody)
+      ? parsedBody
+      : Buffer.from(typeof parsedBody === 'string' ? parsedBody : JSON.stringify(parsedBody));
+    if (raw.length > limit) throw new HttpError(413, 'Request is too large.');
+    if (typeof parsedBody === 'object' && !Buffer.isBuffer(parsedBody)) return Promise.resolve(parsedBody);
+    try { return Promise.resolve(JSON.parse(raw.toString('utf8'))); }
+    catch { throw new HttpError(400, 'Invalid JSON.'); }
+  }
+
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
