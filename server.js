@@ -107,7 +107,14 @@ function send(res, status, body, headers = {}) {
   res.end(payload);
 }
 
+const jsonBodyCache = new WeakMap();
+
 function readJson(req, limit = 64 * 1024) {
+  const cached = jsonBodyCache.get(req);
+  if (cached) {
+    if (cached.size > limit) throw new HttpError(413, 'Request is too large.');
+    return Promise.resolve(cached.value);
+  }
   // Vercel exposes JSON request bodies as `req.body`; local Node requests use the stream below.
   // Reading the Vercel getter also handles bodies that were buffered before the route runs.
   let parsedBody;
@@ -118,8 +125,15 @@ function readJson(req, limit = 64 * 1024) {
       ? parsedBody
       : Buffer.from(typeof parsedBody === 'string' ? parsedBody : JSON.stringify(parsedBody));
     if (raw.length > limit) throw new HttpError(413, 'Request is too large.');
-    if (typeof parsedBody === 'object' && !Buffer.isBuffer(parsedBody)) return Promise.resolve(parsedBody);
-    try { return Promise.resolve(JSON.parse(raw.toString('utf8'))); }
+    if (typeof parsedBody === 'object' && !Buffer.isBuffer(parsedBody)) {
+      jsonBodyCache.set(req, { value: parsedBody, size: raw.length });
+      return Promise.resolve(parsedBody);
+    }
+    try {
+      const value = JSON.parse(raw.toString('utf8'));
+      jsonBodyCache.set(req, { value, size: raw.length });
+      return Promise.resolve(value);
+    }
     catch { throw new HttpError(400, 'Invalid JSON.'); }
   }
 
@@ -132,8 +146,16 @@ function readJson(req, limit = 64 * 1024) {
       chunks.push(c);
     });
     req.on('end', () => {
-      if (!chunks.length) return resolve({});
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      if (!chunks.length) {
+        jsonBodyCache.set(req, { value: {}, size: 0 });
+        return resolve({});
+      }
+      try {
+        const raw = Buffer.concat(chunks);
+        const value = JSON.parse(raw.toString('utf8'));
+        jsonBodyCache.set(req, { value, size });
+        resolve(value);
+      }
       catch { reject(new HttpError(400, 'Invalid JSON.')); }
     });
     req.on('error', reject);
@@ -569,6 +591,12 @@ const server = http.createServer(async (req, res) => {
         let originHost = '';
         try { originHost = new URL(req.headers.origin).host; } catch { /* ignore */ }
         if (originHost !== req.headers.host) throw new HttpError(403, 'Cross-site request blocked.');
+      }
+      // Buffer signup data before waiting on PostgreSQL. Vercel can expose a parsed req.body,
+      // while the local server supplies a stream; readJson handles both and caches the result.
+      if (USE_POSTGRES && req.method === 'POST' && url.pathname === '/api/auth/register'
+          && String(req.headers['content-type'] || '').includes('application/json')) {
+        await readJson(req);
       }
       const runRoutes = async () => {
         for (const r of routes) {
