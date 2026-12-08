@@ -45,7 +45,16 @@ let requestQueue = Promise.resolve();
 
 if (USE_POSTGRES) {
   const { Pool } = require('pg');
-  pgPool = new Pool({ connectionString: DATABASE_URL, ssl: process.env.POSTGRES_SSL === 'disable' ? false : { rejectUnauthorized: false }, max: 3 });
+  // node-postgres lets sslmode in the URL replace the explicit `ssl` config.
+  // Remove URL SSL flags so the certificate policy below is applied consistently.
+  const databaseUrl = new URL(DATABASE_URL);
+  for (const key of ['sslmode', 'sslcert', 'sslkey', 'sslrootcert']) databaseUrl.searchParams.delete(key);
+  const ssl = process.env.POSTGRES_SSL === 'disable'
+    ? false
+    : process.env.POSTGRES_CA_CERT
+      ? { ca: process.env.POSTGRES_CA_CERT }
+      : { rejectUnauthorized: false };
+  pgPool = new Pool({ connectionString: databaseUrl.toString(), ssl, max: 3 });
   db = EMPTY_DB();
 } else {
   fs.mkdirSync(DATA_DIR, { recursive: true });
