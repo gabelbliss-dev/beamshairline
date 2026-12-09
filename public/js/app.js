@@ -72,12 +72,58 @@
     const fill = (el, list, empty) => {
       el.replaceChildren(...(list.length ? list.map(productCard) : [h('p', { class: 'grid-status', text: empty })]));
     };
-    fill($('arrivalsGrid'), state.products.filter((p) => p.section === 'arrivals'), 'New drops are on the way. Check back soon.');
-    fill($('shopGrid'), state.products.filter((p) => p.section !== 'arrivals'), 'Our collection is being updated. Message us on WhatsApp to order.');
+    const arrivalsGrid = $('arrivalsGrid');
+    if (arrivalsGrid) fill(arrivalsGrid, state.products.filter((p) => p.section === 'arrivals'), 'New drops are on the way. Check back soon.');
+    if ($('shopGrid')) renderShopProducts();
     // forget cart lines for products that no longer exist
     const before = state.cart.length;
     state.cart = state.cart.filter((i) => productById(i.id));
     if (state.cart.length !== before) saveCart(); else renderCartCount();
+  }
+
+  function renderShopProducts() {
+    const shopProducts = document.body.classList.contains('shop-page-view')
+      ? state.products
+      : state.products.filter((p) => p.section !== 'arrivals');
+    const category = $('shopCategory');
+    const selectedStyle = category.value;
+    const styles = [...new Set(shopProducts.map((p) => p.name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    category.replaceChildren(h('option', { value: 'all' }, 'All styles'), ...styles.map((style) => h('option', { value: style, text: style })));
+    category.value = styles.includes(selectedStyle) ? selectedStyle : 'all';
+
+    const query = $('shopSearch').value.trim().toLocaleLowerCase();
+    let matches = shopProducts.filter((p) => {
+      const matchesStyle = category.value === 'all' || p.name === category.value;
+      const searchable = `${p.name} ${p.description} ${p.tag || ''}`.toLocaleLowerCase();
+      return matchesStyle && (!query || searchable.includes(query));
+    });
+    const sort = $('shopSort').value;
+    if (sort === 'price-low') matches.sort((a, b) => a.price - b.price);
+    else if (sort === 'price-high') matches.sort((a, b) => b.price - a.price);
+    else if (sort === 'name') matches.sort((a, b) => a.name.localeCompare(b.name));
+    else matches.sort((a, b) => Number(b.featured) - Number(a.featured));
+
+    $('shopResultCount').textContent = shopProducts.length
+      ? `Showing ${matches.length} of ${shopProducts.length} ${shopProducts.length === 1 ? 'piece' : 'pieces'}`
+      : '';
+    $('clearShopSearch').hidden = !query;
+    const emptyMessage = shopProducts.length
+      ? 'No pieces match your search and filters. Try another style or search.'
+      : 'Our collection is being updated. Message us on WhatsApp to order.';
+    $('shopGrid').replaceChildren(...(matches.length
+      ? matches.map(productCard)
+      : [h('p', { class: 'grid-status shop-empty', text: emptyMessage })]));
+  }
+
+  if ($('shopSearch')) {
+    $('shopSearch').addEventListener('input', renderShopProducts);
+    $('shopCategory').addEventListener('change', renderShopProducts);
+    $('shopSort').addEventListener('change', renderShopProducts);
+    $('clearShopSearch').addEventListener('click', () => {
+      $('shopSearch').value = '';
+      $('shopSearch').focus();
+      renderShopProducts();
+    });
   }
 
   async function loadProducts() {
@@ -87,8 +133,10 @@
     } catch (e) {
       const retry = h('button', { type: 'button', class: 'BTN btn-solid', onclick: loadProducts }, 'Try again');
       for (const id of ['arrivalsGrid', 'shopGrid']) {
-        $(id).replaceChildren(h('div', { class: 'grid-status' }, h('p', { text: e.message }), retry.cloneNode(true)));
-        $(id).querySelector('button').addEventListener('click', loadProducts);
+        const grid = $(id);
+        if (!grid) continue;
+        grid.replaceChildren(h('div', { class: 'grid-status' }, h('p', { text: e.message }), retry.cloneNode(true)));
+        grid.querySelector('button').addEventListener('click', loadProducts);
       }
     }
   }
@@ -338,17 +386,29 @@
   window.matchMedia('(min-width: 901px)').addEventListener('change', () => setMenu(false));
 
   if ('IntersectionObserver' in window) {
-    const links = [...menu.querySelectorAll('.nav-link[href^="#"]')];
+    const links = [...menu.querySelectorAll('.nav-link:not(.nav-book-mobile)')];
+    const pagePath = (path) => path === '/' ? '/index.html' : path.replace(/\/$/, '');
+    const linksToSection = (link, sectionId) => {
+      const href = new URL(link.href, location.href);
+      if (sectionId === 'shop' && href.pathname.endsWith('/shop.html')) return true;
+      return pagePath(href.pathname) === pagePath(location.pathname) && href.hash === '#' + sectionId;
+    };
     const sections = ['arrivals', 'shop', 'choose-us', 'contact'].map((id) => document.getElementById(id));
     const spy = new IntersectionObserver((entries) => {
       for (const en of entries) {
         if (!en.isIntersecting) continue;
-        for (const a of links) a.classList.toggle('active', a.getAttribute('href') === '#' + en.target.id);
+        for (const a of links) a.classList.toggle('active', linksToSection(a, en.target.id));
       }
     }, { rootMargin: '-45% 0px -50% 0px' });
     sections.forEach((s) => s && spy.observe(s));
-    new IntersectionObserver(([en]) => { if (en.isIntersecting) for (const a of links) a.classList.toggle('active', a.getAttribute('href') === '#'); }, { threshold: 0.4 })
-      .observe(document.querySelector('.hero-section'));
+    const hero = document.querySelector('.hero-section');
+    if (hero) new IntersectionObserver(([en]) => {
+      if (!en.isIntersecting) return;
+      for (const a of links) {
+        const href = new URL(a.href, location.href);
+        a.classList.toggle('active', pagePath(href.pathname) === pagePath(location.pathname) && !href.hash);
+      }
+    }, { threshold: 0.4 }).observe(hero);
   }
 
   /* ---------------------------------------------------------------- start */
